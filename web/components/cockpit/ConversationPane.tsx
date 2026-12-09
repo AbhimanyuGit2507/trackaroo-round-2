@@ -30,10 +30,12 @@ export function ConversationPane({
 }: ConversationPaneProps) {
   const [noteInput, setNoteInput] = useState("");
   const [isListening, setIsListening] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState<string | null>(null);
   const [disabledCategories, setDisabledCategories] = useState<Set<EvidenceCategory>>(
     new Set()
   );
   const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
 
   const speechSupported = useSyncExternalStore(
     () => () => {},
@@ -95,40 +97,86 @@ export function ConversationPane({
   };
 
   const handleVoiceDictation = () => {
+    if (isListening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setIsListening(false);
+      setVoiceStatus(null);
+      return;
+    }
+
     const win = window as unknown as {
       SpeechRecognition?: new () => {
         lang: string;
         interimResults: boolean;
-        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-        onerror: (() => void) | null;
+        continuous: boolean;
+        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal?: boolean }> }) => void) | null;
+        onerror: ((e: { error?: string }) => void) | null;
         onend: (() => void) | null;
         start: () => void;
+        stop: () => void;
       };
       webkitSpeechRecognition?: new () => {
         lang: string;
         interimResults: boolean;
-        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-        onerror: (() => void) | null;
+        continuous: boolean;
+        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal?: boolean }> }) => void) | null;
+        onerror: ((e: { error?: string }) => void) | null;
         onend: (() => void) | null;
         start: () => void;
+        stop: () => void;
       };
     };
     const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!SpeechRec) return;
+    if (!SpeechRec) {
+      setVoiceStatus("Voice dictation requires Chrome/Edge on HTTPS or localhost.");
+      return;
+    }
 
-    const rec = new SpeechRec();
-    rec.lang = "en-IN";
-    rec.interimResults = false;
-    setIsListening(true);
-    rec.onresult = (e) => {
-      const transcript = e.results?.[0]?.[0]?.transcript ?? "";
-      if (transcript) {
-        setNoteInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
-      }
-    };
-    rec.onerror = () => setIsListening(false);
-    rec.onend = () => setIsListening(false);
-    rec.start();
+    try {
+      const rec = new SpeechRec();
+      rec.lang = "en-IN";
+      rec.interimResults = true;
+      rec.continuous = false;
+      recognitionRef.current = rec;
+      const baseText = noteInput.trim();
+      setVoiceStatus("Listening (speak now)...");
+      setIsListening(true);
+
+      rec.onresult = (e) => {
+        let combined = "";
+        for (let i = 0; i < e.results.length; i++) {
+          combined += e.results[i]?.[0]?.transcript ?? "";
+        }
+        const cleaned = combined.trim();
+        if (cleaned) {
+          setNoteInput(baseText ? `${baseText} ${cleaned}` : cleaned);
+        }
+      };
+      rec.onerror = (e) => {
+        setIsListening(false);
+        recognitionRef.current = null;
+        const code = e?.error ?? "unknown";
+        const msg =
+          code === "not-allowed"
+            ? "Microphone permission denied. Allow mic access in browser settings."
+            : code === "no-speech"
+            ? "No speech detected. Try speaking closer to the mic."
+            : code === "network"
+            ? "Browser speech service blocked/offline (common in Brave/Linux Chromium). Type note instead."
+            : `Voice error: ${code}`;
+        setVoiceStatus(msg);
+      };
+      rec.onend = () => {
+        setIsListening(false);
+        recognitionRef.current = null;
+        setVoiceStatus((prev) => (prev === "Listening (speak now)..." ? null : prev));
+      };
+      rec.start();
+    } catch {
+      setIsListening(false);
+      recognitionRef.current = null;
+      setVoiceStatus("Could not start microphone.");
+    }
   };
 
   const handleSubmitNote = (e: React.FormEvent) => {
@@ -280,44 +328,62 @@ export function ConversationPane({
       </div>
 
       {/* Bottom Advisor Note & Voice Bar */}
-      <form
-        onSubmit={handleSubmitNote}
-        className="flex items-center gap-2 border-t border-white/[0.08] bg-[#111114] px-4 py-2.5"
-      >
-        <input
-          type="text"
-          value={noteInput}
-          onChange={(e) => setNoteInput(e.target.value)}
-          placeholder="Log advisor handover note or reply draft..."
-          className="flex-1 rounded-md border border-white/[0.08] bg-[#09090B] px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-white/[0.2] focus:outline-none"
-        />
-        <button
-          type="button"
-          onClick={handleVoiceDictation}
-          disabled={!speechSupported}
-          title={
-            speechSupported
-              ? "Dictate advisor note (en-IN)"
-              : "Browser SpeechRecognition not supported in this browser"
-          }
-          className={`inline-flex h-8 w-8 items-center justify-center rounded-md border text-xs transition-colors ${
-            !speechSupported
-              ? "cursor-not-allowed border-white/[0.06] bg-[#16161A] text-zinc-600"
-              : isListening
-              ? "border-rose-500/60 bg-rose-500/20 text-rose-300"
-              : "border-white/[0.1] bg-[#16161A] text-zinc-300 hover:border-white/[0.2]"
-          }`}
-        >
-          {speechSupported ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
-        </button>
-        <button
-          type="submit"
-          className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.12] bg-[#16161A] px-3 py-1.5 text-xs font-medium text-zinc-100 transition-colors hover:border-white/[0.24] hover:bg-zinc-800"
-        >
-          <Send className="h-3 w-3" />
-          <span>Log Note</span>
-        </button>
-      </form>
+      <div className="border-t border-white/[0.08] bg-[#111114] px-4 py-2.5">
+        {voiceStatus && (
+          <div
+            className={`mb-2 flex items-center justify-between rounded border px-2.5 py-1 font-mono text-[10px] ${
+              isListening
+                ? "border-rose-500/40 bg-rose-500/10 text-rose-200"
+                : "border-amber-400/30 bg-amber-400/10 text-amber-200"
+            }`}
+          >
+            <span>{voiceStatus}</span>
+            <button
+              type="button"
+              onClick={() => setVoiceStatus(null)}
+              className="ml-2 text-zinc-400 hover:text-zinc-100"
+            >
+              dismiss
+            </button>
+          </div>
+        )}
+        <form onSubmit={handleSubmitNote} className="flex items-center gap-2">
+          <input
+            type="text"
+            value={noteInput}
+            onChange={(e) => setNoteInput(e.target.value)}
+            placeholder="Log advisor handover note or reply draft..."
+            className="flex-1 rounded-md border border-white/[0.08] bg-[#09090B] px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-white/[0.2] focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={handleVoiceDictation}
+            title={
+              !speechSupported
+                ? "SpeechRecognition not available in this browser"
+                : isListening
+                ? "Stop dictation"
+                : "Dictate advisor note (en-IN)"
+            }
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-md border text-xs transition-colors ${
+              !speechSupported
+                ? "border-white/[0.08] bg-[#16161A] text-zinc-500 hover:border-white/[0.16]"
+                : isListening
+                ? "animate-pulse border-rose-500/60 bg-rose-500/20 text-rose-300"
+                : "border-white/[0.1] bg-[#16161A] text-zinc-300 hover:border-white/[0.2]"
+            }`}
+          >
+            {speechSupported ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            type="submit"
+            className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.12] bg-[#16161A] px-3 py-1.5 text-xs font-medium text-zinc-100 transition-colors hover:border-white/[0.24] hover:bg-zinc-800"
+          >
+            <Send className="h-3 w-3" />
+            <span>Log Note</span>
+          </button>
+        </form>
+      </div>
     </section>
   );
 }
