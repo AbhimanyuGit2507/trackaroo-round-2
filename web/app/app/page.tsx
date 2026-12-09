@@ -65,13 +65,15 @@ export default function CockpitPage() {
         const sorted = [...data].sort(
           (a, b) => priorityScore(a) - priorityScore(b)
         );
+        console.info(`[BayDesk:Cockpit] Loaded ${sorted.length} demo threads.`);
         setItems(sorted);
         if (sorted.length > 0) {
           setActiveId(sorted[0].ticket.thread_id);
         }
         setLoading(false);
       })
-      .catch(() => {
+      .catch((err) => {
+        console.error("[BayDesk:Cockpit] Failed to load /demo-tickets.json:", err);
         if (active) setLoading(false);
       });
     return () => {

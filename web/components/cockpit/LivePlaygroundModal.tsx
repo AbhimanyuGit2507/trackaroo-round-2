@@ -46,6 +46,7 @@ export function LivePlaygroundModal({
     }
 
     setLoading(true);
+    console.info(`[BayDesk:Live] POST ${agentUrl}/process/inspect`);
     try {
       const res = await fetch(`${agentUrl}/process/inspect`, {
         method: "POST",
@@ -60,6 +61,9 @@ export function LivePlaygroundModal({
         ticket: CockpitItem["ticket"];
         debug: CockpitItem["debug"];
       };
+      console.info(
+        `[BayDesk:Live] Processed ${data.ticket.thread_id}: intent=${data.ticket.intent}, latency=${data.debug.latencyMs}ms`
+      );
       onSuccess({
         thread: parsedThread as CockpitItem["thread"],
         ticket: data.ticket,
@@ -67,6 +71,7 @@ export function LivePlaygroundModal({
       });
       onClose();
     } catch (err) {
+      console.warn("[BayDesk:Live] Agent request failed:", err);
       setError(
         `Could not reach live agent at ${agentUrl}/process/inspect (${
           err instanceof Error ? err.message : "network error"

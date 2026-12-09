@@ -128,6 +128,7 @@ export function ConversationPane({
     };
     const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
     if (!SpeechRec) {
+      console.warn("[BayDesk:Voice] SpeechRecognition API unavailable in this browser.");
       setVoiceStatus("Voice dictation requires Chrome/Edge on HTTPS or localhost.");
       return;
     }
@@ -139,6 +140,7 @@ export function ConversationPane({
       rec.continuous = false;
       recognitionRef.current = rec;
       const baseText = noteInput.trim();
+      console.info("[BayDesk:Voice] Starting SpeechRecognition (lang=en-IN)");
       setVoiceStatus("Listening (speak now)...");
       setIsListening(true);
 
@@ -148,6 +150,7 @@ export function ConversationPane({
           combined += e.results[i]?.[0]?.transcript ?? "";
         }
         const cleaned = combined.trim();
+        console.debug("[BayDesk:Voice] Transcript update:", cleaned);
         if (cleaned) {
           setNoteInput(baseText ? `${baseText} ${cleaned}` : cleaned);
         }
@@ -156,6 +159,7 @@ export function ConversationPane({
         setIsListening(false);
         recognitionRef.current = null;
         const code = e?.error ?? "unknown";
+        console.warn("[BayDesk:Voice] SpeechRecognition error:", code, e);
         const msg =
           code === "not-allowed"
             ? "Microphone permission denied. Allow mic access in browser settings."
@@ -167,12 +171,14 @@ export function ConversationPane({
         setVoiceStatus(msg);
       };
       rec.onend = () => {
+        console.info("[BayDesk:Voice] SpeechRecognition ended.");
         setIsListening(false);
         recognitionRef.current = null;
         setVoiceStatus((prev) => (prev === "Listening (speak now)..." ? null : prev));
       };
       rec.start();
-    } catch {
+    } catch (err) {
+      console.error("[BayDesk:Voice] Failed to start SpeechRecognition:", err);
       setIsListening(false);
       recognitionRef.current = null;
       setVoiceStatus("Could not start microphone.");
